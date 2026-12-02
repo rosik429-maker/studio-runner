@@ -99,7 +99,7 @@ jobs:
           mkdir -p "/tmp/d/$folder"
           cd output
           for f in video.mp4 cover.jpg cover.png title.txt description.txt; do [ -f "$f" ] && cp "$f" "/tmp/d/$folder/"; done
-          if [ -d generated ]; then mkdir -p "/tmp/d/$folder/generated"; find generated -maxdepth 1 -name '*.jpg' ! -name 'test_*' -exec cp {} "/tmp/d/$folder/generated/" \; ; fi
+          if [ -d generated ]; then mkdir -p "/tmp/d/$folder/generated"; find generated -maxdepth 1 \( -name '*.jpg' -o -name 'clip_*.mp4' \) ! -name 'test_*' -exec cp {} "/tmp/d/$folder/generated/" \; ; fi
           if [ -d clips ]; then mkdir -p "/tmp/d/$folder/clips"; cp clips/*.mp4 "/tmp/d/$folder/clips/" 2>/dev/null || true; fi
           cd /tmp/d
           find "$folder" -type f -size +95M -print0 | while IFS= read -r -d '' big; do split -b 90M -d "$big" "$big.part-"; rm "$big"; done

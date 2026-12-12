@@ -2,7 +2,7 @@ name: EXB YouTube → Telegram (сторож 16:00)
 
 # Владелец публикует новое видео на YouTube EXB_VIDEO обычно в 16:00 по Берлину.
 # Сторож стартует заранее (GitHub часто запускает по расписанию с опозданием),
-# с 15:59 до 17:00 раз в минуту смотрит ленту канала и, как только появилось
+# с 15:59 до 17:00 каждые 30 с смотрит страницу «Видео» и ленту канала и, как только появилось
 # новое видео (не Shorts), запускает публикацию в закрытом репозитории
 # (exb-youtube.yml) — ссылка уходит в Telegram @exb_video.
 # Вечерние запуски — запасные: если сторож опоздал, видео уйдёт позже.
@@ -84,6 +84,25 @@ jobs:
                               "shorts": "/shorts/" in link, "pub": pub})
               return out
 
+          def page_ids():
+              # Страница «Видео» канала показывает новый ролик сразу (лента — с опозданием).
+              req = urllib.request.Request("https://www.youtube.com/channel/" + CH + "/videos?hl=ru",
+                  headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
+                           "Accept-Language": "ru,en;q=0.8", "Cookie": "CONSENT=YES+1; SOCS=CAI"})
+              txt = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
+              m = re.search(r'"richGridRenderer"(.*)', txt, re.S)
+              out = []
+              for v in re.findall(r'"videoId":"([A-Za-z0-9_-]{11})"', m.group(1) if m else ""):
+                  if v not in out: out.append(v)
+              return out[:12]
+
+          def oembed(vid):
+              try:
+                  with urllib.request.urlopen("https://www.youtube.com/oembed?format=json&url=https://youtu.be/" + vid, timeout=20) as r:
+                      return json.load(r).get("title", "")
+              except Exception:
+                  return None   # видео ещё не открыто для всех
+
           def fresh(items, done):
               lim = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=12)
               return [v for v in items if not v["shorts"] and v["pub"] >= lim and v["id"] not in done]
@@ -99,6 +118,10 @@ jobs:
               items = feed()
               for v in items[:6]:
                   print(f"{v['pub'].astimezone(B):%d.%m %H:%M}  {'SHORTS ' if v['shorts'] else ''}{v['id']}  {v['title']}")
+              try:
+                  ids = page_ids(); print("Страница «Видео»:", ids[:5], "| oEmbed:", oembed(ids[0]) if ids else None)
+              except Exception as ex:
+                  print("Страница недоступна:", type(ex).__name__)
               new = fresh(items, sent_ids())
               print("Новых для публикации:", [v["title"] for v in new])
               if not dry:
@@ -113,16 +136,39 @@ jobs:
               print(f"{now:%H:%M} — жду до 15:59."); time.sleep((start - now).total_seconds())
           done = sent_ids()
           posted = set()
+          try:
+              base = set(page_ids())          # что было на странице до 16:00
+          except Exception as ex:
+              base = None; print("Страница канала недоступна:", type(ex).__name__)
+          try:
+              base_feed = {v["id"] for v in feed()}
+          except Exception:
+              base_feed = set()
+          if base is not None:
+              base |= base_feed
+              print(f"Видео на странице до начала: {len(base)}")
+          tick = 0
           while True:
               now = dt.datetime.now(B)
-              try:
-                  for v in fresh(feed(), done | posted):
-                      if post(v): posted.add(v["id"])
-              except Exception as ex:
-                  print("Лента недоступна:", type(ex).__name__)
+              if base is not None:
+                  try:
+                      for vid in page_ids():
+                          if vid in base or vid in done or vid in posted: continue
+                          t = oembed(vid)
+                          if t is None: continue
+                          if post({"id": vid, "title": t}): posted.add(vid)
+                  except Exception as ex:
+                      print("Страница недоступна:", type(ex).__name__)
+              if tick % 2 == 0:
+                  try:
+                      for v in fresh(feed(), done | posted):
+                          if post(v): posted.add(v["id"])
+                  except Exception as ex:
+                      print("Лента недоступна:", type(ex).__name__)
               if now >= end:
                   break
               if posted and now >= start + dt.timedelta(minutes=20):
                   break
-              time.sleep(60)
+              tick += 1
+              time.sleep(30)
           print("Готово. Отправлено:", len(posted))

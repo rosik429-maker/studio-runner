@@ -1,0 +1,128 @@
+name: EXB YouTube → Telegram (сторож 16:00)
+
+# Владелец публикует новое видео на YouTube EXB_VIDEO обычно в 16:00 по Берлину.
+# Сторож стартует заранее (GitHub часто запускает по расписанию с опозданием),
+# с 15:59 до 17:00 раз в минуту смотрит ленту канала и, как только появилось
+# новое видео (не Shorts), запускает публикацию в закрытом репозитории
+# (exb-youtube.yml) — ссылка уходит в Telegram @exb_video.
+# Вечерние запуски — запасные: если сторож опоздал, видео уйдёт позже.
+# Старые видео не публикуются (только вышедшие за последние 12 часов).
+# Если владелец в этот день ничего не выложил — ничего не происходит.
+
+on:
+  schedule:
+    - cron: '0 13 * * *'    # 14:00 зимой / 15:00 летом (Берлин)
+    - cron: '30 13 * * *'
+    - cron: '0 14 * * *'    # 15:00 зимой / 16:00 летом
+    - cron: '30 14 * * *'
+    - cron: '30 16 * * *'   # запасные вечерние
+    - cron: '30 19 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Только показать ленту, ничего не публиковать"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exb-youtube-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    steps:
+      - name: Watch the channel
+        env:
+          STUDIO_TOKEN: ${{ secrets.STUDIO_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        shell: python3 {0}
+        run: |
+          import base64, datetime as dt, json, os, re, sys, time, urllib.error, urllib.request
+          import xml.etree.ElementTree as ET
+          from zoneinfo import ZoneInfo
+          CH = "UCugw4gAUfHqCQ-5YRbPYrhg"            # EXB_VIDEO
+          REPO = "rosik429-maker/youtube-auto-studio"
+          B = ZoneInfo("Europe/Berlin")
+          tok = os.environ["STUDIO_TOKEN"]
+          dry = os.environ.get("DRY_RUN") == "true"
+          manual = os.environ.get("MANUAL") == "true"
+          NS = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
+
+          def gh(method, path, body=None):
+              req = urllib.request.Request("https://api.github.com/repos/" + REPO + path, method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+                  headers={"Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, (json.load(r) if r.status == 200 else None)
+              except urllib.error.HTTPError as e:
+                  return e.code, None
+
+          def sent_ids():
+              code, j = gh("GET", "/contents/youtube/sent.json?ref=telegram-queue")
+              if code == 200:
+                  return set(json.loads(base64.b64decode(j["content"])))
+              return set()
+
+          def feed():
+              req = urllib.request.Request(
+                  f"https://www.youtube.com/feeds/videos.xml?channel_id={CH}&t={int(time.time())}",
+                  headers={"User-Agent": "Mozilla/5.0"})
+              root = ET.fromstring(urllib.request.urlopen(req, timeout=30).read())
+              out = []
+              for e in root.findall("a:entry", NS):
+                  vid = e.find("yt:videoId", NS).text
+                  link = e.find("a:link", NS).get("href", "")
+                  pub = dt.datetime.fromisoformat(e.find("a:published", NS).text)
+                  out.append({"id": vid, "title": e.find("a:title", NS).text or "",
+                              "shorts": "/shorts/" in link, "pub": pub})
+              return out
+
+          def fresh(items, done):
+              lim = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=12)
+              return [v for v in items if not v["shorts"] and v["pub"] >= lim and v["id"] not in done]
+
+          def post(v):
+              code, _ = gh("POST", "/actions/workflows/exb-youtube.yml/dispatches",
+                           {"ref": "main", "inputs": {"video_id": v["id"], "title": v["title"][:200]}})
+              print(f"{dt.datetime.now(B):%H:%M:%S} публикация «{v['title']}» ({v['id']}): HTTP {code}")
+              return code == 204
+
+          now = dt.datetime.now(B)
+          if manual:
+              items = feed()
+              for v in items[:6]:
+                  print(f"{v['pub'].astimezone(B):%d.%m %H:%M}  {'SHORTS ' if v['shorts'] else ''}{v['id']}  {v['title']}")
+              new = fresh(items, sent_ids())
+              print("Новых для публикации:", [v["title"] for v in new])
+              if not dry:
+                  for v in new: post(v)
+              sys.exit(0)
+
+          start = now.replace(hour=15, minute=59, second=0, microsecond=0)
+          end = now.replace(hour=17, minute=0, second=0, microsecond=0)
+          if now < start - dt.timedelta(hours=2, minutes=5):
+              print("Слишком рано, выход."); sys.exit(0)
+          if now < start:
+              print(f"{now:%H:%M} — жду до 15:59."); time.sleep((start - now).total_seconds())
+          done = sent_ids()
+          posted = set()
+          while True:
+              now = dt.datetime.now(B)
+              try:
+                  for v in fresh(feed(), done | posted):
+                      if post(v): posted.add(v["id"])
+              except Exception as ex:
+                  print("Лента недоступна:", type(ex).__name__)
+              if now >= end:
+                  break
+              if posted and now >= start + dt.timedelta(minutes=20):
+                  break
+              time.sleep(60)
+          print("Готово. Отправлено:", len(posted))

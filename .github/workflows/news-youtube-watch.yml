@@ -1,23 +1,33 @@
 name: Христианские новости — сторож YouTube → Telegram
 
-# Каждые 30 минут смотрит ленты YouTube-каналов «Плоды жизни» (@fruits_of_life)
-# и Life (@life-gk5jp). Новое видео (вышло за последние 2 суток и ещё не
-# отправлено) → запускает публикацию в закрытом репозитории
+# Смотрит ленты YouTube-каналов «Плоды жизни» (@fruits_of_life) и Life
+# (@life-gk5jp) каждые 10 минут. Новое видео (вышло за последние 2 суток и
+# ещё не отправлено) → запускает публикацию в закрытом репозитории
 # (news-youtube.yml): обложка, название и ссылка уходят в Telegram
 # @christiannewss. Здесь минуты бесплатные; в закрытом — ≈1 мин на видео.
+#
+# Расписание GitHub запускает задачи с опозданием (16.12.2026 — на часы),
+# поэтому сторож работает «цепочкой»: один запуск проверяет каналы
+# ≈5,5 часа подряд, а в конце сам запускает следующий. Расписание ниже —
+# только запасное: перезапускает цепочку, если она когда-нибудь оборвётся.
 
 on:
   schedule:
-    - cron: '7,37 * * * *'   # каждые 30 минут
+    - cron: '7 */4 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
         description: "Только показать ленты, ничего не публиковать"
         type: boolean
         default: true
+      loop:
+        description: "Работать цепочкой (проверять ≈5,5 часа и запускать следующий)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: news-youtube-watch
@@ -26,12 +36,14 @@ concurrency:
 jobs:
   watch:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 350
     steps:
       - name: Check the channels
         env:
           STUDIO_TOKEN: ${{ secrets.STUDIO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run }}
+          LOOP: ${{ github.event_name == 'schedule' || inputs.loop }}
         shell: python3 {0}
         run: |
           import base64, datetime as dt, json, os, re, time, urllib.error, urllib.request
@@ -75,28 +87,51 @@ jobs:
                               "shorts": "/shorts/" in e.find("a:link", NS).get("href", "")})
               return name, out
 
-          code, j = gh("GET", "/contents/youtube/news-sent.json?ref=telegram-queue")
-          done = set(json.loads(base64.b64decode(j["content"]))) if code == 200 else set()
-          lim = max(START, dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=2))
-          todo = []
-          for h in HANDLES:
+          def check(posted):
+              code, j = gh("GET", "/contents/youtube/news-sent.json?ref=telegram-queue")
+              done = (set(json.loads(base64.b64decode(j["content"]))) if code == 200 else set()) | posted
+              lim = max(START, dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=2))
+              todo = []
+              for h in HANDLES:
+                  try:
+                      ch = channel_id(h)
+                      if not ch:
+                          print(f"::warning::{h}: не удалось узнать ID канала"); continue
+                      name, items = feed(ch)
+                  except Exception as ex:
+                      print(f"::warning::{h}: канал недоступен ({type(ex).__name__})"); continue
+                  print(f"{h} = {ch} «{name}»")
+                  for v in items[:5]:
+                      print(f"  {v['pub']:%d.%m %H:%M}  {'SHORTS ' if v['shorts'] else ''}{v['id']}  {v['title']}")
+                  todo += [dict(v, channel=name) for v in items if v["pub"] >= lim and v["id"] not in done]
+              todo.sort(key=lambda v: v["pub"])
+              print("Новых для публикации:", [v["title"] for v in todo])
+              if not dry:
+                  for v in todo[:6]:
+                      code, _ = gh("POST", "/actions/workflows/news-youtube.yml/dispatches",
+                                   {"ref": "main", "inputs": {"video_id": v["id"], "title": v["title"][:200],
+                                                              "channel_name": v["channel"][:80]}})
+                      print(f"публикация «{v['title']}» ({v['id']}): HTTP {code}")
+                      if code == 204: posted.add(v["id"])
+                      time.sleep(20)
+
+          loop = os.environ.get("LOOP") == "true" and not dry
+          posted, t0 = set(), time.time()
+          while True:
+              print(f"--- {dt.datetime.now(dt.timezone.utc):%d.%m %H:%M} UTC")
               try:
-                  ch = channel_id(h)
-                  if not ch:
-                      print(f"::warning::{h}: не удалось узнать ID канала"); continue
-                  name, items = feed(ch)
+                  check(posted)
               except Exception as ex:
-                  print(f"::warning::{h}: канал недоступен ({type(ex).__name__})"); continue
-              print(f"{h} = {ch} «{name}»")
-              for v in items[:5]:
-                  print(f"  {v['pub']:%d.%m %H:%M}  {'SHORTS ' if v['shorts'] else ''}{v['id']}  {v['title']}")
-              todo += [dict(v, channel=name) for v in items if v["pub"] >= lim and v["id"] not in done]
-          todo.sort(key=lambda v: v["pub"])
-          print("Новых для публикации:", [v["title"] for v in todo])
-          if not dry:
-              for v in todo[:6]:
-                  code, _ = gh("POST", "/actions/workflows/news-youtube.yml/dispatches",
-                               {"ref": "main", "inputs": {"video_id": v["id"], "title": v["title"][:200],
-                                                          "channel_name": v["channel"][:80]}})
-                  print(f"публикация «{v['title']}» ({v['id']}): HTTP {code}")
-                  time.sleep(20)
+                  print("::warning::проверка не удалась:", type(ex).__name__)
+              if not loop or time.time() - t0 > 5.5 * 3600:
+                  break
+              time.sleep(600)
+          if loop:
+              req = urllib.request.Request(
+                  "https://api.github.com/repos/rosik429-maker/studio-runner/actions/workflows/news-youtube-watch.yml/dispatches",
+                  method="POST", data=json.dumps({"ref": "main", "inputs": {"dry_run": "false", "loop": "true"}}).encode(),
+                  headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"})
+              try:
+                  print("Следующий запуск цепочки: HTTP", urllib.request.urlopen(req, timeout=30).status)
+              except urllib.error.HTTPError as e:
+                  print("::warning::не удалось запустить следующий:", e.code)

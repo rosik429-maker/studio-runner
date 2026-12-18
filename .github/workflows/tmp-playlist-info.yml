@@ -7,17 +7,15 @@ permissions:
 jobs:
   info:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           ref: tmp/playlist-info
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
       - run: |
-          mkdir -p t/live/audio; for i in 1 2 3; do ffmpeg -v error -f lavfi -i "sine=frequency=$((300*i)):duration=45" -c:a aac t/live/audio/a0$i.m4a; done
-          time EXB_WORK=$PWD/work python3 t/live/server/render.py
-          mkdir -p out && for s in 2 38 42 78 82 118; do ffmpeg -v error -ss $s -i work/program.mp4 -frames:v 1 -vf scale=480:-2 out/f_$s.jpg; done
-          ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact work/program.mp4
-      - run: |
+          curl -sSL -o b.mp4 https://cdn.pixabay.com/video/2024/12/09/245715_large.mp4
+          mkdir -p thumbs && rm -f thumbs/* t -r
+          ffmpeg -v error -y -ss 12 -i b.mp4 -frames:v 1 -update 1 thumbs/clean.png
           git config user.name bot && git config user.email bot@users.noreply.github.com
-          mkdir -p thumbs && rm -f thumbs/* && cp out/*.jpg thumbs/ && git add thumbs && git commit -q -m "test [skip ci]" && git push -q
+          git add -A thumbs && git commit -q -m "frame [skip ci]" && git push -q

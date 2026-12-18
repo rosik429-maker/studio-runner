@@ -14,7 +14,7 @@ jobs:
           ref: tmp/playlist-info
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
       - run: |
-          for i in 1 2 3; do ffmpeg -v error -f lavfi -i "sine=frequency=$((300*i)):duration=45" -c:a aac t/live/audio/a0$i.m4a; done
+          mkdir -p t/live/audio; for i in 1 2 3; do ffmpeg -v error -f lavfi -i "sine=frequency=$((300*i)):duration=45" -c:a aac t/live/audio/a0$i.m4a; done
           time EXB_WORK=$PWD/work python3 t/live/server/render.py
           mkdir -p out && for s in 2 38 42 78 82 118; do ffmpeg -v error -ss $s -i work/program.mp4 -frames:v 1 -vf scale=480:-2 out/f_$s.jpg; done
           ffprobe -v error -show_entries format=duration:stream=codec_name,width,height,r_frame_rate -of compact work/program.mp4

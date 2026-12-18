@@ -17,7 +17,7 @@ jobs:
           curl -sSL -o a.mp4 https://cdn.pixabay.com/video/2022/12/11/142554-780232278_large.mp4
           curl -sSL -o b.mp4 https://cdn.pixabay.com/video/2024/12/09/245715_large.mp4
           ls -la
-          ffmpeg -v error -y -stream_loop -1 -i a.mp4 -stream_loop -1 -i b.mp4 -f lavfi -i anullsrc=r=44100:cl=stereo \
+          ffmpeg -v error -y -stream_loop -1 -i a.mp4 -stream_loop -1 -i b.mp4 -ss 60 -i live/song.m4a \
             -loop 1 -i live/overlay_top.png -loop 1 -i live/overlay_song.png -filter_complex "\
             [0:v]scale=1920:1080,fps=30,trim=0:32,setpts=PTS-STARTPTS[v0];\
             [1:v]scale=1920:1080,fps=30,trim=0:32,setpts=PTS-STARTPTS[v1];\
@@ -25,9 +25,9 @@ jobs:
             [bg][3:v]overlay=0:0:shortest=1[t];\
             [4:v]format=rgba,fade=in:st=1:d=1:alpha=1[s];\
             [t][s]overlay=0:0:shortest=1,format=yuv420p[v]" \
-            -map "[v]" -map 2:a -t 60 \
+            -map "[v]" -map 2:a -af "afade=in:d=2,afade=out:st=57:d=3" -t 60 \
             -c:v libx264 -preset veryfast -b:v 4500k -maxrate 4500k -bufsize 9000k -g 60 -c:a aac -b:a 160k -movflags +faststart live/preview.mp4
           ls -la live
       - run: |
           git config user.name bot && git config user.email bot@users.noreply.github.com
-          git add live/preview.mp4 && git commit -q -m "preview [skip ci]" && git push -q
+          git rm -q --cached live/song.m4a; git add live/preview.mp4 && git commit -q -m "preview [skip ci]" && git push -q

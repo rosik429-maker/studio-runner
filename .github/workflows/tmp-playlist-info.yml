@@ -12,14 +12,19 @@ jobs:
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
       - run: |
           mkdir -p out
-          for id in 143327 142560 245674 142480 79937 247548 245715 139308 95198 141474 246333 142554 139309 245412 247512 310986 310985 331379; do
-            pg=$(curl -sSL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36" "https://pixabay.com/videos/id-$id/")
-            u=$(echo "$pg" | grep -oE 'https://cdn\.pixabay\.com/video/[^"\\ ]+_(large|medium)\.mp4' | head -1)
-            [ -z "$u" ] && u=$(echo "$pg" | grep -oE 'https://cdn\.pixabay\.com/video/[^"\\ ]+\.mp4' | head -1)
-            if [ -n "$u" ]; then curl -sSL -A "Mozilla/5.0" -o v_$id.mp4 "$u"; fi
-            echo "VID $id url=${u:0:90} $(ffprobe -v error -show_entries format=duration:stream=width,height -of csv=p=0 v_$id.mp4 2>/dev/null | tr '\n' ' ')"
-            ffmpeg -v error -y -ss 5 -i v_$id.mp4 -frames:v 1 -vf scale=480:-2 out/px_$id.jpg 2>/dev/null || true
-          done
+          g() {
+            curl -sSL -A "Mozilla/5.0" -o v_$1.mp4 "$2"
+            echo "VID $1 $(stat -c %s v_$1.mp4) $(ffprobe -v error -show_entries format=duration:stream=width,height -of csv=p=0 v_$1.mp4 2>/dev/null | tr '\n' ' ')"
+            for t in 5 40; do ffmpeg -v error -y -ss $t -i v_$1.mp4 -frames:v 1 -vf scale=480:-2 out/px_$1_$t.jpg 2>/dev/null || true; done
+          }
+            g 143327 https://cdn.pixabay.com/video/2022/12/17/143327-782178568_large.mp4
+            g 142554 https://cdn.pixabay.com/video/2022/12/11/142554-780232278_large.mp4
+            g 142560 https://cdn.pixabay.com/video/2022/12/11/142560-780232294_large.mp4
+            g 245715 https://cdn.pixabay.com/video/2024/12/09/245715_large.mp4
+            g 246333 https://cdn.pixabay.com/video/2024/12/12/246333_large.mp4
+            g 141474 https://cdn.pixabay.com/video/2022/12/03/141474-777708165_large.mp4
+            g 95198 https://cdn.pixabay.com/video/2021/11/09/95198-645704310_large.mp4
+            g 139308 https://cdn.pixabay.com/video/2022/11/16/139308-772278224_large.mp4
       - uses: actions/checkout@v4
         with:
           path: repo

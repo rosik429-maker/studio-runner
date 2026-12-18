@@ -7,26 +7,28 @@ permissions:
 jobs:
   info:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
-      - run: |
-          mkdir -p out
-          g() {
-            curl -sSL -A "Mozilla/5.0" -o v_$1.mp4 "$2"
-            echo "VID $1 $(stat -c %s v_$1.mp4) $(ffprobe -v error -show_entries format=duration:stream=width,height -of csv=p=0 v_$1.mp4 2>/dev/null | tr '\n' ' ')"
-            for t in 5 40; do ffmpeg -v error -y -ss $t -i v_$1.mp4 -frames:v 1 -vf scale=480:-2 out/px_$1_$t.jpg 2>/dev/null || true; done
-          }
-            g 143327 https://cdn.pixabay.com/video/2022/12/17/143327-782178568_large.mp4
-            g 142554 https://cdn.pixabay.com/video/2022/12/11/142554-780232278_large.mp4
-            g 142560 https://cdn.pixabay.com/video/2022/12/11/142560-780232294_large.mp4
-            g 245715 https://cdn.pixabay.com/video/2024/12/09/245715_large.mp4
-            g 246333 https://cdn.pixabay.com/video/2024/12/12/246333_large.mp4
-            g 141474 https://cdn.pixabay.com/video/2022/12/03/141474-777708165_large.mp4
-            g 95198 https://cdn.pixabay.com/video/2021/11/09/95198-645704310_large.mp4
-            g 139308 https://cdn.pixabay.com/video/2022/11/16/139308-772278224_large.mp4
       - uses: actions/checkout@v4
         with:
-          path: repo
+          ref: tmp/playlist-info
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null && pip install -q yt-dlp
       - run: |
-          cd repo && mkdir -p thumbs && rm -f thumbs/*; cp ../out/*.jpg thumbs/ || true && git config user.name bot && git config user.email bot@users.noreply.github.com && git add thumbs && git commit -q -m "thumbs [skip ci]" && git push -q
+          curl -sSL -o a.mp4 https://cdn.pixabay.com/video/2022/12/11/142554-780232278_large.mp4
+          curl -sSL -o b.mp4 https://cdn.pixabay.com/video/2024/12/09/245715_large.mp4
+          yt-dlp -q -f bestaudio -x --audio-format m4a -o song.m4a "https://www.youtube.com/watch?v=r6On0Qub0Cw" || echo YTDLP_FAIL
+          ls -la
+          ffmpeg -v error -y -stream_loop -1 -i a.mp4 -stream_loop -1 -i b.mp4 -ss 40 -i song.m4a \
+            -loop 1 -i live/overlay_top.png -loop 1 -i live/overlay_song.png -filter_complex "\
+            [0:v]scale=1920:1080,fps=30,trim=0:32,setpts=PTS-STARTPTS[v0];\
+            [1:v]scale=1920:1080,fps=30,trim=0:32,setpts=PTS-STARTPTS[v1];\
+            [v0][v1]xfade=transition=fade:duration=2:offset=30[bg];\
+            [bg][3:v]overlay=0:0:shortest=1[t];\
+            [4:v]format=rgba,fade=in:st=1:d=1:alpha=1[s];\
+            [t][s]overlay=0:0:shortest=1,format=yuv420p[v]" \
+            -map "[v]" -map 2:a -af "afade=in:d=2,afade=out:st=58:d=2" -t 60 \
+            -c:v libx264 -preset veryfast -b:v 4500k -maxrate 4500k -bufsize 9000k -g 60 -c:a aac -b:a 160k -movflags +faststart live/preview.mp4
+          ls -la live
+      - run: |
+          git config user.name bot && git config user.email bot@users.noreply.github.com
+          git add live/preview.mp4 && git commit -q -m "preview [skip ci]" && git push -q

@@ -103,11 +103,24 @@ jobs:
               except Exception:
                   return None   # видео ещё не открыто для всех
 
+          def is_live(vid):
+              # Трансляции (идущие и ожидающие) не публикуем — только обычные видео.
+              try:
+                  req = urllib.request.Request("https://www.youtube.com/watch?v=" + vid + "&hl=ru",
+                      headers={"User-Agent": "Mozilla/5.0", "Cookie": "CONSENT=YES+1; SOCS=CAI"})
+                  t = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
+                  return '"isLiveContent":true' in t or '"isUpcoming":true' in t
+              except Exception:
+                  return False
+
           def fresh(items, done):
               lim = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=12)
               return [v for v in items if not v["shorts"] and v["pub"] >= lim and v["id"] not in done]
 
           def post(v):
+              if is_live(v["id"]):
+                  print(f"Пропуск трансляции: {v['title']} ({v['id']})")
+                  return True
               code, _ = gh("POST", "/actions/workflows/exb-youtube.yml/dispatches",
                            {"ref": "main", "inputs": {"video_id": v["id"], "title": v["title"][:200]}})
               print(f"{dt.datetime.now(B):%H:%M:%S} публикация «{v['title']}» ({v['id']}): HTTP {code}")

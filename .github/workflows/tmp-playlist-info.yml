@@ -7,15 +7,19 @@ permissions:
 jobs:
   info:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - run: pip install -q yt-dlp
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
       - run: |
-          yt-dlp --flat-playlist --print "%(duration)s|%(id)s|%(title)s" "https://www.youtube.com/playlist?list=PLM6YyQSS-KoQ" > pl.txt || true
-          cat pl.txt
-          python3 -c "
-          s=0
-          for l in open('pl.txt'):
-              d=l.split('|')[0]
-              s+=float(d) if d not in ('NA','None','') else 0
-          print('TOTAL_MIN', round(s/60,1), 'COUNT', sum(1 for _ in open('pl.txt')))"
+          mkdir -p out
+          for id in 39336652 35375525 35383209 20620463 35068795 14716750 6305999 6306001; do
+            curl -sSL -A "Mozilla/5.0" -o v_$id.mp4 "https://www.pexels.com/download/video/$id/" || true
+            d=$(ffprobe -v error -show_entries format=duration:stream=width,height -of csv=p=0 v_$id.mp4 2>/dev/null | tr '\n' ' ')
+            echo "VID $id $(stat -c %s v_$id.mp4 2>/dev/null) $d"
+            ffmpeg -v error -y -ss 3 -i v_$id.mp4 -frames:v 1 -vf scale=480:-2 out/$id.jpg 2>/dev/null || true
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thumbs
+          path: out
+          retention-days: 1

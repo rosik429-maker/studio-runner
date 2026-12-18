@@ -3,19 +3,17 @@ on:
   push:
     branches: [tmp/playlist-info]
 permissions:
-  contents: write
+  contents: read
 jobs:
   info:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: tmp/playlist-info
-      - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
       - run: |
-          curl -sSL -o b.mp4 https://cdn.pixabay.com/video/2024/12/09/245715_large.mp4
-          mkdir -p thumbs && rm -f thumbs/* t -r
-          ffmpeg -v error -y -ss 12 -i b.mp4 -frames:v 1 -update 1 thumbs/clean.png
-          git config user.name bot && git config user.email bot@users.noreply.github.com
-          git add -A thumbs && git commit -q -m "frame [skip ci]" && git push -q
+          curl -sSL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124" -H "Accept-Language: ru" -b "CONSENT=YES+1; SOCS=CAI" "https://www.youtube.com/watch?v=vyapv0Jkwt8&hl=ru" -o p.html
+          python3 - <<'P'
+          import re
+          t=open('p.html',encoding='utf-8',errors='ignore').read()
+          for k in ['"title":"','"isLiveNow":','"isLive":','"isUpcoming":','"isLiveContent":','"isUnlisted":','"viewCount":"','"startTimestamp":"','"concurrentViewers"','"publishDate":"','"status":"','"reason":"']:
+              i=t.find(k); print(k, t[i:i+120].replace('\n',' ') if i>=0 else '-')
+          P

@@ -3,7 +3,7 @@ on:
   push:
     branches: [tmp/playlist-info]
 permissions:
-  contents: read
+  contents: write
 jobs:
   info:
     runs-on: ubuntu-24.04
@@ -12,14 +12,14 @@ jobs:
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg >/dev/null
       - run: |
           mkdir -p out
-          for id in 39336652 35375525 35383209 20620463 35068795 14716750 6305999 6306001; do
+          for id in 39336652 35375525 35383209 20620463 35068795 6305999 6306001; do
             curl -sSL -A "Mozilla/5.0" -o v_$id.mp4 "https://www.pexels.com/download/video/$id/" || true
             d=$(ffprobe -v error -show_entries format=duration:stream=width,height -of csv=p=0 v_$id.mp4 2>/dev/null | tr '\n' ' ')
             echo "VID $id $(stat -c %s v_$id.mp4 2>/dev/null) $d"
             ffmpeg -v error -y -ss 3 -i v_$id.mp4 -frames:v 1 -vf scale=480:-2 out/$id.jpg 2>/dev/null || true
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: thumbs
-          path: out
-          retention-days: 1
+          path: repo
+      - run: |
+          cd repo && mkdir -p thumbs && cp ../out/*.jpg thumbs/ && git config user.name bot && git config user.email bot@users.noreply.github.com && git add thumbs && git commit -q -m "thumbs [skip ci]" && git push -q

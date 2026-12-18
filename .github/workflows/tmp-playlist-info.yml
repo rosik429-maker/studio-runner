@@ -1,0 +1,21 @@
+name: tmp playlist info
+on:
+  push:
+    branches: [tmp/playlist-info]
+permissions:
+  contents: read
+jobs:
+  info:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - run: pip install -q yt-dlp
+      - run: |
+          yt-dlp --flat-playlist --print "%(duration)s|%(id)s|%(title)s" "https://www.youtube.com/playlist?list=PLM6YyQSS-KoQ" > pl.txt || true
+          cat pl.txt
+          python3 -c "
+          s=0
+          for l in open('pl.txt'):
+              d=l.split('|')[0]
+              s+=float(d) if d not in ('NA','None','') else 0
+          print('TOTAL_MIN', round(s/60,1), 'COUNT', sum(1 for _ in open('pl.txt')))"

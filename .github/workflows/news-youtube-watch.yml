@@ -103,7 +103,7 @@ jobs:
                   print(f"{h} = {ch} «{name}»")
                   for v in items[:5]:
                       print(f"  {v['pub']:%d.%m %H:%M}  {'SHORTS ' if v['shorts'] else ''}{v['id']}  {v['title']}")
-                  todo += [dict(v, channel=name) for v in items if v["pub"] >= lim and v["id"] not in done]
+                  todo += [dict(v, channel=name) for v in items if v["pub"] >= lim and v["id"] not in done and not v["shorts"]]  # Shorts в Telegram не публикуем (владелец)
               todo.sort(key=lambda v: v["pub"])
               print("Новых для публикации:", [v["title"] for v in todo])
               if not dry:

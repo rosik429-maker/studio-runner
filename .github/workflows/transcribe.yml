@@ -46,8 +46,11 @@ jobs:
           import json, os
           from faster_whisper import WhisperModel
           m = WhisperModel("large-v3", device="cpu", compute_type="int8")
+          lyr = os.path.join(os.path.dirname(os.environ["FILE"]), "lyrics.txt")
+          prompt = open(lyr, encoding="utf-8").read()[:900] if os.path.exists(lyr) else None
           segs, _ = m.transcribe(os.environ["FILE"], language="ru", beam_size=5, word_timestamps=True,
-                                 vad_filter=False, condition_on_previous_text=False)
+                                 vad_filter=True, initial_prompt=prompt,
+                                 condition_on_previous_text=bool(prompt))
           out = [{"start": s.start, "end": s.end, "text": s.text,
                   "words": [{"s": w.start, "e": w.end, "w": w.word} for w in (s.words or [])]} for s in segs]
           json.dump(out, open("/tmp/transcript.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)

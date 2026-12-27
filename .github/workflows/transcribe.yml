@@ -1,0 +1,66 @@
+name: Расшифровка звука (Whisper)
+
+# Расшифровка песни/речи для субтитров. Звук берётся из закрытого репозитория
+# youtube-auto-studio (ветка и путь — в transcribe/request.txt: "<ветка> <путь>"),
+# результат (transcript.json со временем слов) кладётся туда же, в ветку
+# deliveries-run-<id>. Сам звук и текст в этом открытом репозитории не остаются.
+
+on:
+  push:
+    branches: ['claude/transcribe**']
+    paths: ['transcribe/request.txt']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  transcribe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read request
+        id: req
+        run: |
+          read REF FILE < transcribe/request.txt
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"; echo "file=$FILE" >> "$GITHUB_OUTPUT"
+      - name: Download private studio
+        uses: actions/checkout@v4
+        with:
+          repository: rosik429-maker/youtube-auto-studio
+          ref: ${{ steps.req.outputs.ref }}
+          token: ${{ secrets.STUDIO_TOKEN }}
+          persist-credentials: false
+          path: studio
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: pip install -q faster-whisper
+      - name: Transcribe
+        env:
+          FILE: studio/${{ steps.req.outputs.file }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from faster_whisper import WhisperModel
+          m = WhisperModel("large-v3", device="cpu", compute_type="int8")
+          segs, _ = m.transcribe(os.environ["FILE"], language="ru", beam_size=5, word_timestamps=True,
+                                 vad_filter=False, condition_on_previous_text=False)
+          out = [{"start": s.start, "end": s.end, "text": s.text,
+                  "words": [{"s": w.start, "e": w.end, "w": w.word} for w in (s.words or [])]} for s in segs]
+          json.dump(out, open("/tmp/transcript.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+          print("сегментов:", len(out))
+          PY
+      - name: Send result to private repo
+        env:
+          STUDIO_TOKEN: ${{ secrets.STUDIO_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          folder="run-${RUN_ID}"; mkdir -p "/tmp/d/$folder"; cp /tmp/transcript.json "/tmp/d/$folder/"
+          cd /tmp/d; git init -q .; git config user.name "studio-runner"; git config user.email "studio-runner@users.noreply.github.com"
+          branch="deliveries-${folder}"; git checkout -q --orphan "$branch"; git add "$folder"; git commit -q -m "Расшифровка ${RUN_ID}"
+          git push -q -f "https://x-access-token:${STUDIO_TOKEN}@github.com/rosik429-maker/youtube-auto-studio.git" "$branch"
+          echo "Готово: ветка ${branch}"

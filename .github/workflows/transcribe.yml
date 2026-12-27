@@ -23,7 +23,7 @@ jobs:
       - name: Read request
         id: req
         run: |
-          read REF FILE < transcribe/request.txt
+          read REF FILE REST < transcribe/request.txt
           echo "ref=$REF" >> "$GITHUB_OUTPUT"; echo "file=$FILE" >> "$GITHUB_OUTPUT"
       - name: Download private studio
         uses: actions/checkout@v4
